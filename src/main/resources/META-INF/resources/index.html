@@ -20,6 +20,7 @@
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--body)}
 header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:14px 24px;background:var(--surface);border-bottom:1px solid var(--line)}
 header h1{font-size:18px;margin:0}
+header h1 .version{font-size:12px;font-weight:600;margin-left:8px;padding:2px 8px;border-radius:999px;background:var(--line);color:var(--muted);vertical-align:middle}
 .modo{font-family:var(--mono);font-size:12px;color:var(--muted)}
 nav{display:flex;gap:4px;flex-wrap:wrap}
 nav button{border:0;background:none;color:var(--muted);padding:8px 14px;border-radius:6px;font:inherit;cursor:pointer}
@@ -143,7 +144,7 @@ button.btn.chico{padding:3px 9px;font-size:12px}
 <div id="avisos" aria-live="polite"></div>
 <div id="modal" class="modal-fondo" hidden><div class="modal" role="dialog" aria-modal="true" id="modalCaja"></div></div>
 <header>
-  <h1>Bitácora Digital de Cargues</h1>
+  <h1>Bitácora Digital de Cargues <span class="version" id="version" title="Versión del programa"></span></h1>
   <nav role="tablist">
     <button role="tab" data-v="cargar" aria-selected="true">Cargar bases</button>
     <button role="tab" data-v="activas" aria-selected="false">Campañas activas</button>
@@ -301,6 +302,13 @@ function aviso({tipo = 'info', titulo, detalle, sugerencia, ms}) {
   const dura = ms ?? (tipo === 'error' ? 0 : 6000);
   if (dura) setTimeout(() => el.remove(), dura);
 }
+// Versión visible: así se confirma que se está usando la última.
+api('/api/version').then(d => {
+  const v = 'v' + d.version;
+  $('#version').textContent = v;
+  document.title = 'Bitácora Digital ' + v;
+  aviso({tipo: 'info', titulo: 'Bitácora Digital ' + v, detalle: 'Esta es la versión del programa que está abierta.', ms: 6000});
+}).catch(() => {});
 const fallo = (e, titulo) => aviso({tipo: 'error', titulo: e.titulo || titulo || 'Algo salió mal', detalle: e.message, sugerencia: e.sugerencia});
 const ok = (titulo, detalle) => aviso({tipo: 'ok', titulo, detalle});
 const cajaError = (e) => `<div class="caja-error"><span>⚠</span><div><b>${esc(e.titulo || 'Error')}</b>${esc(e.message || e.error || '')}${e.sugerencia ? `<br><b style="display:inline">Qué hacer:</b> ${esc(e.sugerencia)}` : ''}</div></div>`;

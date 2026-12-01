@@ -51,6 +51,7 @@ class CarpetaBasesTest {
             given().when().get("/api/archivos/PREVIEW_XLSX_20261125.xlsx/revision").then().statusCode(200)
                     .body("columnas", is(35)).body("tipo", is("PREVIEW")).body("validos", is(1));
         } finally {
+            Files.createDirectories(Path.of(anterior)); // en un target limpio la carpeta de entrada aún no existe
             given().contentType(ContentType.JSON).body(Map.of("ruta", Path.of(anterior).toAbsolutePath().toString()))
                     .when().put("/api/ajustes/carpeta-bases").then().statusCode(200);
         }

@@ -2,7 +2,9 @@ package com.bitacora.infraestructura.archivos;
 
 import com.bitacora.aplicacion.AjustesServicio;
 import com.bitacora.aplicacion.BitacoraConfig;
+import com.bitacora.aplicacion.ErrorNegocio;
 import com.bitacora.dominio.modelo.CsvLeido;
+import com.bitacora.dominio.modelo.PlantillaWolkvox;
 import com.bitacora.dominio.modelo.RegistroInvalido;
 import com.bitacora.dominio.puerto.ArchivosPuerto;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -78,22 +80,68 @@ public class CarpetaLocalAdaptador implements ArchivosPuerto {
     @Override
     public CsvLeido leer(String nombre) {
         if (esExcel(nombre)) return leerExcel(resolver(nombre));
-        String texto = leerTexto(resolver(nombre));
-        char sep = detectarSeparador(texto);
-        CSVFormat formato = CSVFormat.DEFAULT.builder().setDelimiter(sep).setHeader().setSkipHeaderRecord(true)
-                .setIgnoreEmptyLines(true).setTrim(true).setAllowMissingColumnNames(true).get();
-        try (CSVParser parser = CSVParser.parse(texto, formato)) {
-            List<String> encabezado = parser.getHeaderNames().stream().map(h -> h.replace("﻿", "").trim()).toList();
-            List<Map<String, String>> filas = new ArrayList<>();
+        return leerCsv(leerTexto(resolver(nombre)));
+    }
+
+    /**
+     * El encabezado y los datos pueden venir con separadores distintos (p. ej. la plantilla de Wolkvox con
+     * tabuladores y los datos pegados desde Excel con punto y coma). Si los datos no se parten con el
+     * separador del encabezado, se usa el que sí los parte en el mismo número de columnas.
+     */
+    static CsvLeido leerCsv(String texto) {
+        texto = texto.replace("\uFEFF", "");
+        int fin = texto.indexOf('\n');
+        String primera = fin < 0 ? texto : texto.substring(0, fin);
+        String resto = fin < 0 ? "" : texto.substring(fin + 1);
+        char sepEnc = detectarSeparador(primera);
+        List<String> encabezado;
+        try (CSVParser p = CSVParser.parse(primera, formato(sepEnc))) {
+            List<CSVRecord> rs = p.getRecords();
+            encabezado = rs.isEmpty() ? List.of() : rs.get(0).toList().stream().map(String::trim).toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        char sepDatos = separadorDatos(resto, sepEnc, PlantillaWolkvox.columnas(encabezado));
+        List<Map<String, String>> filas = new ArrayList<>();
+        try (CSVParser parser = CSVParser.parse(resto, formato(sepDatos))) {
             for (CSVRecord r : parser) {
+                if (r.size() == 1 && r.get(0).isBlank()) continue;
                 Map<String, String> fila = new LinkedHashMap<>();
                 for (int i = 0; i < encabezado.size(); i++) fila.put(encabezado.get(i), i < r.size() ? r.get(i) : "");
                 filas.add(fila);
             }
-            return new CsvLeido(encabezado, filas, sep);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+        } catch (IOException | UncheckedIOException e) {
+            Throwable c = e instanceof UncheckedIOException u && u.getCause() != null ? u.getCause() : e;
+            throw ErrorNegocio.datos("El archivo tiene comillas mal puestas",
+                    "Hay comillas (\") sin cerrar o pegadas a otro texto: " + c.getMessage(),
+                    "Quite las comillas de los datos (por ejemplo con Buscar y reemplazar en Excel) y vuelva a intentarlo.");
         }
+        return new CsvLeido(encabezado, filas, sepDatos);
+    }
+
+    private static CSVFormat formato(char sep) {
+        return CSVFormat.DEFAULT.builder().setDelimiter(sep).setIgnoreEmptyLines(true).setTrim(true).get();
+    }
+
+    /** Separador de los datos: el del encabezado si parte las primeras filas en las columnas esperadas; si no, el que sí. */
+    static char separadorDatos(String datos, char sepEnc, int columnas) {
+        List<String> muestra = datos.lines().filter(l -> !l.isBlank()).limit(20).toList();
+        if (muestra.isEmpty() || columnas <= 1) return sepEnc;
+        char mejor = sepEnc;
+        long mejorAciertos = aciertos(muestra, sepEnc, columnas);
+        for (char c : new char[]{'\t', ';', ','}) {
+            long a = aciertos(muestra, c, columnas);
+            if (a > mejorAciertos) { mejor = c; mejorAciertos = a; }
+        }
+        return mejor;
+    }
+
+    /** Cuántas líneas se parten en un número de campos cercano al del encabezado (las columnas vacías del final pueden faltar). */
+    private static long aciertos(List<String> lineas, char sep, int columnas) {
+        return lineas.stream().filter(l -> {
+            long campos = l.chars().filter(ch -> ch == sep).count() + 1;
+            return campos >= Math.max(2, columnas - 12) && campos <= columnas + 2;
+        }).count();
     }
 
     @Override

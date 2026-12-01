@@ -107,6 +107,15 @@ public class CargueServicio {
                             + " (" + campana.nombre() + ") es " + PlantillaWolkvox.nombre(campana.tipo()) + ".",
                     "Elija una campaña " + PlantillaWolkvox.nombre(tipoArchivo) + " o use la plantilla correcta.");
         }
+        // Se valida antes de registrar nada: si la mayoría de las filas no sirve, el archivo está mal armado
+        // (separador distinto, columnas corridas, fila de ejemplo de la plantilla...) y no se envía nada a Wolkvox.
+        ResultadoValidacion v = validador.validar(leido);
+        if (!v.estructuraValida()) throw ErrorNegocio.datos("El archivo no tiene la plantilla de Wolkvox",
+                String.join("; ", v.erroresEstructura()), "Revise los encabezados del archivo.");
+        verificarProporcion(s.archivo(), leido, v);
+        LOG.infof("Cargue de %s a la campaña %s: %d filas leídas, %d válidas, %d no válidas. Primera fila válida: %s",
+                s.archivo(), campana.id(), leido.filas().size(), v.validos().size(), v.invalidos().size(),
+                v.validos().isEmpty() ? "-" : resumen(v.validos().get(0)));
         String huella = archivos.huella(s.archivo());
         String nombreLista = NombreLista.desdeArchivo(s.archivo());
         String base = NombreLista.base(nombreLista);
@@ -145,9 +154,6 @@ public class CargueServicio {
         int[] enviados = {0, 0}; // aceptados, rechazados por Wolkvox (para no perder la cuenta si un lote falla)
         try {
             CsvLeido csv = leido;
-            ResultadoValidacion v = validador.validar(csv);
-            if (!v.estructuraValida()) throw ErrorNegocio.datos("El archivo no tiene la plantilla de Wolkvox",
-                    String.join("; ", v.erroresEstructura()), "Revise los encabezados del CSV.");
 
             String rutaRechazados = v.invalidos().isEmpty() ? null
                     : archivos.escribirRechazados(s.archivo(), csv.encabezado(), v.invalidos(), csv.separador());
@@ -202,6 +208,36 @@ public class CargueServicio {
         }
         bitacora.sincronizarExcelSinFallar();
         return QuarkusTransaction.requiringNew().call(() -> repo.findById(id));
+    }
+
+    /**
+     * Si las filas leídas no cuadran con las líneas del archivo, o casi ninguna es válida, se detiene el cargue:
+     * así nunca se sube a Wolkvox un solo registro (p. ej. la fila de ejemplo de la plantilla) en vez de la lista.
+     */
+    private void verificarProporcion(String archivo, CsvLeido leido, ResultadoValidacion v) {
+        int lineas = archivos.contarFilas(archivo);
+        int filas = leido.filas().size();
+        if (lineas >= 10 && filas < lineas * 0.9) {
+            throw ErrorNegocio.datos("El archivo no se leyó completo",
+                    archivo + " tiene " + lineas + " líneas pero solo se pudieron leer " + filas + " registros. "
+                            + "Suele pasar cuando hay comillas (\") o saltos de línea dentro de una celda.",
+                    "Quite las comillas y los saltos de línea de las celdas y vuelva a intentarlo. No se envió nada a Wolkvox.");
+        }
+        int validos = v.validos().size();
+        if (filas >= 10 && validos < filas * 0.5) {
+            String ejemplos = v.invalidos().stream().limit(3).map(x -> "línea " + x.linea() + ": " + x.motivo())
+                    .reduce((a, b) -> a + " · " + b).orElse("");
+            throw ErrorNegocio.datos("La mayoría de los registros no son válidos",
+                    "Solo " + validos + " de " + filas + " registros de " + archivo + " son válidos (" + ejemplos + ").",
+                    "Revise que los datos estén en las columnas correctas de la plantilla (identificación, nombre y teléfono). No se envió nada a Wolkvox.");
+        }
+    }
+
+    /** Muestra de una fila para el log: solo las columnas con dato. */
+    private static String resumen(Map<String, String> fila) {
+        StringBuilder sb = new StringBuilder();
+        fila.forEach((k, val) -> { if (val != null && !val.isBlank()) sb.append(sb.length() == 0 ? "" : ", ").append(k).append('=').append(val); });
+        return sb.length() > 400 ? sb.substring(0, 400) + "…" : sb.toString();
     }
 
     private LocalDateTime ahora() {
