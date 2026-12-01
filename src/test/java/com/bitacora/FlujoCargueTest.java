@@ -162,4 +162,52 @@ class FlujoCargueTest {
                 {"cargues":[{"archivo":"MASIVO_PRUEBA_WOLKVOX_20261110.csv","campanaId":"30849"}]}""")
                 .when().post("/api/cargues").then().statusCode(400).body("titulo", notNullValue());
     }
+
+    /**
+     * Caso real: la plantilla de Wolkvox (tabuladores) con su fila de ejemplo, y debajo la lista pegada con punto y coma.
+     * Antes solo la fila de ejemplo (con país) quedaba válida y era lo único que llegaba a Wolkvox.
+     */
+    @Test
+    void plantillaConFilaDeEjemploYDatosConOtroSeparadorCargaLaListaCompleta() throws Exception {
+        int cols = PREDICTIVA.split("\t").length;
+        String[] ejemplo = new String[cols];
+        java.util.Arrays.fill(ejemplo, "");
+        ejemplo[0] = "Ejemplo"; ejemplo[2] = "CC"; ejemplo[3] = "999"; ejemplo[6] = "COLOMBIA"; ejemplo[23] = "3009999999";
+        StringBuilder s = new StringBuilder(PREDICTIVA).append('\n').append(String.join("\t", ejemplo)).append('\n');
+        for (int i = 1; i <= 40; i++) {
+            String[] f = new String[cols];
+            java.util.Arrays.fill(f, "");
+            f[0] = "Real" + i; f[3] = String.valueOf(5000 + i); f[23] = "31055500" + String.format("%02d", i);
+            s.append(String.join(";", f)).append('\n');
+        }
+        Files.writeString(ENTRADA.resolve("MEZCLA_SEPARADORES_20261201.csv"), s.toString());
+        long id = guardarCampana("15315", "0003", "TOKEN-0003");
+        int antes = WolkvoxFalso.CARGAS.size();
+        given().contentType(ContentType.JSON).body("""
+                {"cargues":[{"operacionId":%d,"archivo":"MEZCLA_SEPARADORES_20261201.csv","campanaId":"15315","horaInicioPlan":"00:00","fecha":"%s"}]}"""
+                .formatted(id, LocalDate.now())).when().post("/api/cargues").then().statusCode(200)
+                .body("[0].registrosCargados", is(40));
+        assertEquals(antes + 1, WolkvoxFalso.CARGAS.size());
+    }
+
+    /** Si casi ninguna fila es válida no se envía nada a Wolkvox. */
+    @Test
+    void archivoConCasiTodoInvalidoNoSeEnvia() throws Exception {
+        StringBuilder s = new StringBuilder(PREDICTIVA).append('\n');
+        int cols = PREDICTIVA.split("\t").length;
+        for (int i = 1; i <= 20; i++) {
+            String[] f = new String[cols];
+            java.util.Arrays.fill(f, "");
+            f[0] = "SinTel" + i; f[3] = String.valueOf(7000 + i);
+            s.append(String.join("\t", f)).append('\n');
+        }
+        Files.writeString(ENTRADA.resolve("SIN_TELEFONOS_20261201.csv"), s.toString());
+        long id = guardarCampana("15315", "0003", "TOKEN-0003");
+        int antes = WolkvoxFalso.CARGAS.size();
+        given().contentType(ContentType.JSON).body("""
+                {"cargues":[{"operacionId":%d,"archivo":"SIN_TELEFONOS_20261201.csv","campanaId":"15315","horaInicioPlan":"00:00","fecha":"%s"}]}"""
+                .formatted(id, LocalDate.now())).when().post("/api/cargues").then().statusCode(400)
+                .body("titulo", is("La mayoría de los registros no son válidos"));
+        assertEquals(antes, WolkvoxFalso.CARGAS.size());
+    }
 }
